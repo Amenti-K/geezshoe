@@ -55,3 +55,15 @@ export async function compressImage(file: File): Promise<File> {
     );
   }
 }
+
+/** File extension that matches the real MIME type of the (compressed) image. */
+export function imageExtension(file: File): string {
+  switch (file.type) {
+    case "image/jpeg":
+      return "jpg";
+    case "image/png":
+      return "png";
+    default:
+      return "webp";
+  }
+}

@@ -5,8 +5,9 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabaseClient";
 import type { Metadata } from "next";
 
-// Always fetch fresh data
-export const revalidate = 0;
+// Company contact info rarely changes: regenerate at most once every 5 minutes
+// instead of querying Supabase on every visit.
+export const revalidate = 300;
 
 // SEO, Open Graph, Twitter, JSON-LD
 export const metadata: Metadata = {

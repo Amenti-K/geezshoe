@@ -17,10 +17,9 @@ export default function AdminLayout({
 
     useEffect(() => {
         const checkAuth = async () => {
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session && !isLoginPage) {
-                router.push("/AdminGeezS/Login");
-            }
+            if (isLoginPage) return;
+            const { data: { user }, error } = await supabase.auth.getUser();
+            if (error || !user) router.replace("/AdminGeezS/Login");
         };
         checkAuth();
     }, [isLoginPage, router]);

@@ -40,7 +40,6 @@ export default function ProductDetailPage() {
     const [selectedSize, setSelectedSize] = useState<number | null>(null);
     const [quantity, setQuantity] = useState(1);
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [isPreorder, setIsPreorder] = useState(false);
 
     useEffect(() => {
         async function loadProduct() {
@@ -95,6 +94,9 @@ export default function ProductDetailPage() {
             window.removeEventListener("keydown", handleKeyDown);
         };
     }, [isModalOpen]);
+
+    const availableStock = Number(product?.item_number) || 0;
+    const canPurchase = Boolean(product?.is_active && availableStock > 0);
 
     return (
         <div className="min-h-screen bg-stone-50 overflow-x-hidden w-full">
@@ -218,9 +220,9 @@ export default function ProductDetailPage() {
                                             // Derive stock status from item_number (not just is_active)
                                             const stock = Number(product.item_number) || 0;
                                             const isOutOfStock = stock <= 0;
-                                            return isOutOfStock ? (
+                                            return !product.is_active || isOutOfStock ? (
                                                 <span className="bg-red-600 text-white text-[8px] md:text-[10px] font-black px-3 md:px-4 py-1 md:py-1.5 rounded-full uppercase tracking-widest border border-red-600 shadow-md">
-                                                    Out of Stock
+                                                    {isOutOfStock ? "Out of Stock" : "Unavailable"}
                                                 </span>
                                             ) : null;
                                         })()}
@@ -249,13 +251,9 @@ export default function ProductDetailPage() {
                                     </div>
 
                                     <div className="flex flex-wrap items-center gap-3 md:gap-4 mb-4 md:mb-6">
-                                        {/* Crossed-out: original/discount price when on sale, fake_price when higher, or base price when preorder */}
+                                        {/* Crossed-out original price when the product is discounted */}
                                         <div className="flex items-baseline gap-3">
-                                            {isPreorder ? (
-                                                <span className="text-xl md:text-2xl text-stone-400 line-through font-bold">
-                                                    <span className="font-normal text-base md:text-lg">ብር</span> {(product.discount && product.discount_price != null ? product.discount_price : product.real_price).toLocaleString()}
-                                                </span>
-                                            ) : (product.discount && product.discount_price != null) ? (
+                                            {(product.discount && product.discount_price != null) ? (
                                                 <span className="text-xl md:text-2xl text-stone-400 line-through font-bold">
                                                     <span className="font-normal text-base md:text-lg">ብር</span> {product.real_price.toLocaleString()}
                                                 </span>
@@ -266,23 +264,18 @@ export default function ProductDetailPage() {
                                             ) : null}
 
                                             <span className="text-3xl md:text-4xl font-black text-stone-900 italic">
-                                                <span className="font-bold text-xl md:text-2xl text-stone-500 not-italic mr-1">ብር</span>{isPreorder
-                                                    ? ((product.discount && product.discount_price ? product.discount_price : product.real_price) * 0.9).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-                                                    : (product.discount && product.discount_price ? product.discount_price : product.real_price).toLocaleString()
-                                                }
+                                                <span className="font-bold text-xl md:text-2xl text-stone-500 not-italic mr-1">ብር</span>{(product.discount && product.discount_price != null ? product.discount_price : product.real_price).toLocaleString()}
                                             </span>
                                         </div>
 
                                         {/* Savings Badge */}
                                         {(() => {
-                                            const currentPrice = isPreorder
-                                                ? ((product.discount && product.discount_price ? product.discount_price : product.real_price) * 0.9)
-                                                : (product.discount && product.discount_price ? product.discount_price : product.real_price);
+                                            const currentPrice = product.discount && product.discount_price != null
+                                                ? product.discount_price
+                                                : product.real_price;
 
                                             let originalPrice = 0;
-                                            if (isPreorder) {
-                                                originalPrice = product.discount && product.discount_price != null ? product.discount_price : product.real_price;
-                                            } else if (product.discount && product.discount_price != null) {
+                                            if (product.discount && product.discount_price != null) {
                                                 originalPrice = product.real_price;
                                             } else if (product.fake_price != null && Number(product.fake_price) > Number(product.real_price)) {
                                                 originalPrice = product.fake_price;
@@ -340,16 +333,10 @@ export default function ProductDetailPage() {
                                             </span>
                                         )}
                                     </div>
-                                    {(() => {
-                                        // Derive stock status from item_number
-                                        const stock = Number(product.item_number) || 0;
-                                        const isOutOfStock = stock <= 0;
-                                        const canPurchase = !isOutOfStock || isPreorder;
-                                        return (
-                                            <div className={`inline-flex items-center gap-3 md:gap-4 bg-white border-2 rounded-xl md:rounded-2xl p-1.5 md:p-2 transition-all duration-300 ${!selectedSize || !canPurchase
-                                                ? 'border-stone-100 opacity-50'
-                                                : 'border-stone-900 shadow-lg'
-                                                }`}>
+                                    <div className={`inline-flex items-center gap-3 md:gap-4 bg-white border-2 rounded-xl md:rounded-2xl p-1.5 md:p-2 transition-all duration-300 ${!selectedSize || !canPurchase
+                                        ? 'border-stone-100 opacity-50'
+                                        : 'border-stone-900 shadow-lg'
+                                        }`}>
                                         <button
                                             type="button"
                                             onClick={() => {
@@ -373,115 +360,52 @@ export default function ProductDetailPage() {
                                         <button
                                             type="button"
                                             onClick={() => {
-                                                const stock = Number(product.item_number) || 0;
-                                                const maxQuantity = Math.min(15, stock);
+                                                const maxQuantity = Math.min(15, availableStock);
                                                 if (selectedSize && quantity < maxQuantity) {
                                                     setQuantity(quantity + 1);
                                                 }
                                             }}
-                                            disabled={(() => {
-                                                const stock = Number(product.item_number) || 0;
-                                                const isOutOfStock = stock <= 0;
-                                                const canPurchase = !isOutOfStock || isPreorder;
-                                                const maxQuantity = Math.min(15, stock);
-                                                return !selectedSize || quantity >= maxQuantity || !canPurchase;
-                                            })()}
-                                            className={`w-8 h-8 md:w-10 md:h-10 rounded-lg md:rounded-xl flex items-center justify-center font-black text-lg md:text-xl transition-all duration-200 ${(() => {
-                                                const stock = Number(product.item_number) || 0;
-                                                const isOutOfStock = stock <= 0;
-                                                const canPurchase = !isOutOfStock || isPreorder;
-                                                const maxQuantity = Math.min(15, stock);
-                                                return !selectedSize || quantity >= maxQuantity || !canPurchase;
-                                            })()
+                                            disabled={!selectedSize || quantity >= Math.min(15, availableStock) || !canPurchase}
+                                            className={`w-8 h-8 md:w-10 md:h-10 rounded-lg md:rounded-xl flex items-center justify-center font-black text-lg md:text-xl transition-all duration-200 ${!selectedSize || quantity >= Math.min(15, availableStock) || !canPurchase
                                                 ? 'bg-stone-50 text-stone-200 cursor-not-allowed'
                                                 : 'bg-amber-600 text-white hover:bg-amber-700 cursor-pointer'
                                                 }`}
                                         >
                                             +
                                         </button>
-                                            </div>
-                                        );
-                                    })()}
-                                </div>
-
-                                {/* Pre-order Option */}
-                                {(() => {
-                                    // Show pre-order option when stock is 0
-                                    const stock = Number(product.item_number) || 0;
-                                    const isOutOfStock = stock <= 0;
-                                    return isOutOfStock ? (
-                                    <div className="mb-8 p-6 md:p-8 bg-gradient-to-br from-amber-50 to-orange-50 rounded-2xl border-2 border-amber-200/80 shadow-xl shadow-amber-200/30 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                                        <label className="flex items-start gap-4 cursor-pointer group">
-                                            <div className="relative flex-shrink-0 mt-0.5">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={isPreorder}
-                                                    onChange={(e) => setIsPreorder(e.target.checked)}
-                                                    className="peer sr-only"
-                                                />
-                                                <div className={`w-7 h-7 rounded-xl border-2 flex items-center justify-center transition-all duration-300 group-hover:border-amber-500 ${isPreorder ? 'bg-amber-600 border-amber-600' : 'bg-white border-amber-300'}`}>
-                                                    {isPreorder && (
-                                                        <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                                                        </svg>
-                                                    )}
-                                                </div>
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <div className="flex flex-wrap items-center gap-2 mb-1">
-                                                    <span className="text-sm md:text-base font-black text-stone-900 group-hover:text-amber-700 transition-colors uppercase tracking-tight">
-                                                        Pre-Order Available/ቀድመዉ ይዘዙ
-                                                    </span>
-                                                    <span className="inline-flex items-center bg-amber-600 text-white text-[9px] md:text-[10px] font-black px-3 py-1 rounded-lg uppercase shadow-sm">
-                                                        10% Off
-                                                    </span>
-                                                </div>
-                                                <p className="text-xs md:text-sm text-stone-600 mt-1 font-medium leading-relaxed">This item is currently out of stock. Reserve yours now and get an exclusive discount when it arrives!</p>
-                                            </div>
-                                        </label>
                                     </div>
-                                    ) : null;
-                                })()}
+                                </div>
 
                                 {/* Actions */}
                                 <div className="flex flex-col gap-3 md:gap-4 mb-10 md:mb-12">
                                     <button
-                                        disabled={!selectedSize || (!product.is_active && !isPreorder)}
+                                        disabled={!selectedSize || !canPurchase}
                                         onClick={() => {
-                                            if (!selectedSize) return;
+                                            if (!selectedSize || !canPurchase) return;
 
-                                            // 1️⃣ Base price (discount or real)
                                             const basePrice =
                                                 product.discount && product.discount_price != null
                                                     ? product.discount_price
                                                     : product.real_price;
 
-                                            // 2️⃣ Apply preorder discount
-                                            const price = isPreorder ? basePrice * 0.9 : basePrice;
-
-                                            // 3️⃣ Determine original price (for strike-through / savings)
                                             let originalPriceVal = basePrice;
 
-                                            if (!isPreorder) {
-                                                if (product.discount && product.discount_price != null) {
-                                                    originalPriceVal = product.real_price;
-                                                } else if (
-                                                    product.fake_price != null &&
-                                                    Number(product.fake_price) > Number(product.real_price)
-                                                ) {
-                                                    originalPriceVal = product.fake_price;
-                                                }
+                                            if (product.discount && product.discount_price != null) {
+                                                originalPriceVal = product.real_price;
+                                            } else if (
+                                                product.fake_price != null &&
+                                                Number(product.fake_price) > Number(product.real_price)
+                                            ) {
+                                                originalPriceVal = product.fake_price;
                                             }
 
-                                            // 4️⃣ Cart item object
                                             const cartItem = {
                                                 id: String(product.id),
                                                 name: product.Name,
-                                                price,
+                                                price: basePrice,
                                                 qty: quantity,
                                                 size: selectedSize,
                                                 image: product.image_urls?.[0] || "",
-                                                is_preorder: isPreorder,
                                                 original_price: originalPriceVal,
                                             };
 
@@ -490,22 +414,16 @@ export default function ProductDetailPage() {
                                             trackFacebookEvent("AddToCart", {
                                                 content_ids: [String(product.id)],
                                                 content_name: product.Name,
-                                                value: price,
+                                                value: basePrice,
                                                 currency: "ETB",
                                             });
 
-                                            showToast(isPreorder ? "Pre-order added to cart!" : "Added to cart!", "success");
+                                            showToast("Added to cart!", "success");
 
                                             setQuantity(1);
                                             setSelectedSize(null);
-                                            setIsPreorder(false);
                                         }}
-                                        className={`flex items-center justify-center space-x-3 py-4 md:py-5 rounded-2xl font-black uppercase tracking-widest transition-all duration-300 shadow-xl ${(() => {
-                                            const stock = Number(product.item_number) || 0;
-                                            const isOutOfStock = stock <= 0;
-                                            const canPurchase = !isOutOfStock || isPreorder;
-                                            return selectedSize && canPurchase;
-                                        })()
+                                        className={`flex items-center justify-center space-x-3 py-4 md:py-5 rounded-2xl font-black uppercase tracking-widest transition-all duration-300 shadow-xl ${selectedSize && canPurchase
                                             ? "bg-stone-900 text-white hover:bg-stone-800 shadow-stone-900/20"
                                             : "bg-stone-100 text-stone-400 cursor-not-allowed border border-stone-200 shadow-none"
                                             }`}
@@ -515,54 +433,33 @@ export default function ProductDetailPage() {
                                     </button>
 
                                     <button
-                                        disabled={(() => {
-                                            const stock = Number(product.item_number) || 0;
-                                            const isOutOfStock = stock <= 0;
-                                            const canPurchase = !isOutOfStock || isPreorder;
-                                            return !selectedSize || !canPurchase;
-                                        })()}
+                                        disabled={!selectedSize || !canPurchase}
                                         onClick={() => {
-                                            // Prevent execution if out of stock (unless pre-order)
-                                            const stock = Number(product.item_number) || 0;
-                                            const isOutOfStock = stock <= 0;
-                                            if (!isPreorder && isOutOfStock) {
-                                                showToast("This product is out of stock", "error");
-                                                return;
-                                            }
-                                            if (!selectedSize) return;
+                                            if (!selectedSize || !canPurchase) return;
 
-                                            // 1️⃣ Base price (discount or real)
                                             const basePrice =
                                                 product.discount && product.discount_price != null
                                                     ? product.discount_price
                                                     : product.real_price;
 
-                                            // 2️⃣ Apply preorder discount
-                                            const price = isPreorder ? basePrice * 0.9 : basePrice;
-
-                                            // 3️⃣ Determine original price (for strike-through / savings)
                                             let originalPriceVal = basePrice;
 
-                                            if (!isPreorder) {
-                                                if (product.discount && product.discount_price != null) {
-                                                    originalPriceVal = product.real_price;
-                                                } else if (
-                                                    product.fake_price != null &&
-                                                    Number(product.fake_price) > Number(product.real_price)
-                                                ) {
-                                                    originalPriceVal = product.fake_price;
-                                                }
+                                            if (product.discount && product.discount_price != null) {
+                                                originalPriceVal = product.real_price;
+                                            } else if (
+                                                product.fake_price != null &&
+                                                Number(product.fake_price) > Number(product.real_price)
+                                            ) {
+                                                originalPriceVal = product.fake_price;
                                             }
 
-                                            // 4️⃣ Cart item object
                                             const cartItem = {
                                                 id: String(product.id),
                                                 name: product.Name,
-                                                price,
+                                                price: basePrice,
                                                 qty: quantity,
                                                 size: selectedSize,
                                                 image: product.image_urls?.[0] || "",
-                                                is_preorder: isPreorder,
                                                 original_price: originalPriceVal,
                                             };
 
@@ -571,18 +468,13 @@ export default function ProductDetailPage() {
                                             trackFacebookEvent("InitiateCheckout", {
                                                 content_ids: [String(product.id)],
                                                 content_name: product.Name,
-                                                value: price,
+                                                value: basePrice,
                                                 currency: "ETB",
                                             });
 
                                             router.push("/clients/checkout");
                                         }}
-                                        className={`flex items-center justify-center py-4 md:py-5 rounded-2xl font-black uppercase tracking-widest transition-all duration-300 shadow-xl ${(() => {
-                                            const stock = Number(product.item_number) || 0;
-                                            const isOutOfStock = stock <= 0;
-                                            const canPurchase = !isOutOfStock || isPreorder;
-                                            return selectedSize && canPurchase;
-                                        })()
+                                        className={`flex items-center justify-center py-4 md:py-5 rounded-2xl font-black uppercase tracking-widest transition-all duration-300 shadow-xl ${selectedSize && canPurchase
                                             ? "bg-amber-600 text-white hover:bg-amber-700 shadow-amber-600/20"
                                             : "bg-stone-100 text-stone-400 cursor-not-allowed border border-stone-200 shadow-none"
                                             }`}

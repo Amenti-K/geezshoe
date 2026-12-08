@@ -1,7 +1,5 @@
 "use client";
 
-import { supabase } from "@/lib/supabaseClient";
-
 export interface CartItem {
     id: string;
     name: string;
@@ -9,7 +7,6 @@ export interface CartItem {
     qty: number;
     size?: number;
     image?: string;
-    is_preorder?: boolean;
     original_price?: number;
 }
 
@@ -25,8 +22,7 @@ export interface OrderFormData {
 
 /**
  * Places an order by reading cart from localStorage,
- * transforming it to match Supabase Order table schema,
- * and inserting into the database.
+ * submitting it to the server API, and clearing the cart only after success.
  * 
  * @param formData - Customer information
  * @returns Promise that resolves on success or throws on error
@@ -74,42 +70,77 @@ export async function placeOrder(formData: OrderFormData): Promise<void> {
     // Sanitize email if provided
     const sanitizedEmail = formData.email?.trim().toLowerCase() || null;
 
-    // 3. Transform cart items into arrays matching Supabase schema
-    const product_ids = cart.map((item) => String(item.id));
-    const product_names = cart.map((item) => item.name);
-    const product_sizes = cart.map((item) => item.size ? String(item.size) : "N/A");
-    const quantities = cart.map((item) => item.qty);
-    const unit_prices = cart.map((item) => item.price);
-    const total_prices = cart.map((item) => item.price * item.qty);
-    const order_is_preorder = cart.some(item => item.is_preorder);
-
-    // 4. Insert order into Supabase
-    const { error } = await supabase.from("order").insert({
-        customer_name: formData.name.trim(),
-        customer_email: sanitizedEmail, // Allow null for optional email
-        customer_Phone: formData.phone.trim(),
-        order_description: formData.description?.trim() || "",
-        order_date: new Date().toISOString(),
-        product_ids,
-        product_names,
-        product_sizes,
-        quantities,
-        unit_prices,
-        total_prices,
-        order_status: "pending",
-        orderplace: formData.isInAddis, // true if in Addis, false otherwise
-        coupon_code: formData.coupon_code?.trim() || null,
-        delivery_location: formData.delivery_location.trim(),
-        is_preorder: order_is_preorder,
-    });
-
-    if (error) {
-        console.error("Supabase error:", error);
-        throw new Error(`Failed to place order: ${error.message}`);
+    // 3. Send the order to the server. Prices, product names, sizes and stock are re-checked there.
+    let res: Response;
+    try {
+        res = await fetch("/api/orders", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                name: formData.name.trim(),
+                email: sanitizedEmail,
+                phone: formData.phone.trim(),
+                description: formData.description?.trim() || "",
+                isInAddis: formData.isInAddis,
+                coupon_code: formData.coupon_code?.trim() || null,
+                delivery_location: formData.delivery_location.trim(),
+                items: cart.map((item) => ({
+                    id: String(item.id),
+                    size: item.size ?? null,
+                    qty: item.qty,
+                    price: item.price,
+                })),
+            }),
+        });
+    } catch {
+        throw new Error("Network error. Please check your connection and try again.");
     }
 
-    // 5. Clear cart after successful order
+    interface OrderApiResponse {
+        error?: string;
+        code?: string;
+        corrections?: { id: string; size: string | null; price: number; original_price: number }[];
+        unavailable?: string[];
+    }
+
+    let data: OrderApiResponse = {};
+    try {
+        data = await res.json();
+    } catch {
+        // non-JSON response; fall through to the generic message below
+    }
+
+    if (!res.ok) {
+        // Prices changed since the item was added: refresh the cart so the customer sees the new total
+        if (res.status === 409 && data.code === "PRICE_CHANGED" && Array.isArray(data.corrections)) {
+            const corrections = data.corrections;
+            const fixed = cart.map((item) => {
+                const c = corrections.find(
+                    (x) => x.id === String(item.id) && (x.size ?? "") === String(item.size ?? "")
+                );
+                return c ? { ...item, price: c.price, original_price: c.original_price } : item;
+            });
+            localStorage.setItem("cart", JSON.stringify(fixed));
+            window.dispatchEvent(new Event("cartUpdated"));
+        }
+        // Products deleted since they were added: retain the cart and explain what needs review.
+        if (res.status === 409 && data.code === "PRODUCT_UNAVAILABLE" && Array.isArray(data.unavailable)) {
+            const gone = new Set(data.unavailable.map(String));
+            const removed = cart.filter((item) => gone.has(String(item.id)));
+            const names = Array.from(new Set(removed.map((item) => item.name))).join(", ");
+            throw new Error(
+                names
+                    ? `${names} is no longer available. Your cart was kept; remove the unavailable item and try again.`
+                    : "Some products are no longer available. Your cart was kept; review it and try again."
+            );
+        }
+
+        throw new Error(data.error || "Failed to place order. Please try again.");
+    }
+
+    // 4. Clear cart after successful order
     localStorage.removeItem("cart");
+    window.dispatchEvent(new Event("cartUpdated"));
 }
 
 /**

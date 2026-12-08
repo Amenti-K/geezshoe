@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { adminFetch } from "@/lib/adminFetch";
 
 export interface AdminRecord {
   id: string;
@@ -11,14 +12,12 @@ export interface AdminRecord {
 
 export interface EditAdminFormProps {
   admin: AdminRecord;
-  requesterId: string;
   onSuccess: () => void;
   onCancel: () => void;
 }
 
 export default function EditAdminForm({
   admin,
-  requesterId,
   onSuccess,
   onCancel,
 }: EditAdminFormProps) {
@@ -38,14 +37,13 @@ export default function EditAdminForm({
     setLoading(true);
 
     try {
-      const res = await fetch("/api/admin/edit", {
+            const res = await adminFetch("/api/admin/edit", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: admin.id,
           name: name.trim(),
           email: email.trim(),
-          requesterId,
         }),
       });
 
@@ -76,13 +74,12 @@ export default function EditAdminForm({
     setResetLoading(true);
 
     try {
-      const res = await fetch("/api/admin/reset-password", {
+           const res = await adminFetch("/api/admin/reset-password", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           id: admin.id,
           newPassword,
-          requesterId,
         }),
       });
 

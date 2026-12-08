@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabaseClient";
-import { compressImage } from "@/utils/compressImage";
+import { compressImage, imageExtension } from "@/utils/compressImage";
 
 interface CompanyImageUploadProps {
   existingUrls?: string[];
@@ -79,7 +79,7 @@ export default function CompanyImageUpload({
 
     try {
       const compressed = await compressImage(file);
-      const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.webp`;
+      const fileName = `${Date.now()}-${Math.random().toString(36).slice(2)}.${imageExtension(compressed)}`;
       const filePath = `${FOLDER}/${fileName}`;
 
       // Delete old image if exists
@@ -90,7 +90,8 @@ export default function CompanyImageUpload({
       const { error: uploadError } = await supabase.storage
         .from(BUCKET)
         .upload(filePath, compressed, {
-          cacheControl: "259200", // 3 days
+          cacheControl: "31536000", // 1 year; unique file names, content never changes at a URL
+          contentType: compressed.type || undefined,
           upsert: false,
         });
 

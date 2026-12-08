@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabaseClient";
-import { compressImage } from "@/utils/compressImage";
+import { compressImage, imageExtension } from "@/utils/compressImage";
 
 interface ProductImageUploadProps {
   productName: string;
@@ -98,7 +98,7 @@ export default function ProductImageUpload({
       const timestamp = Date.now();
       const randomStr = Math.random().toString(36).substring(7);
       const safeName = productName.trim().replace(/[^a-z0-9]/gi, '-').toLowerCase();
-      const fileName = `shoes/${safeName}/${timestamp}-${randomStr}.webp`;
+      const fileName = `shoes/${safeName}/${timestamp}-${randomStr}.${imageExtension(compressedFile)}`;
 
       // Delete old image in this slot first to avoid orphans
       if (slots[slotIndex]) {
@@ -112,11 +112,13 @@ export default function ProductImageUpload({
         }
       }
 
-      // Upload with 3-day cache
+      // File names are unique per upload (timestamp + random, upsert:false), so the content at a URL
+      // never changes and it can be cached for a year.
       const { error: uploadError } = await supabase.storage
         .from("product-images")
         .upload(fileName, compressedFile, {
-          cacheControl: "259200", // 3 days in seconds
+          cacheControl: "31536000", // 1 year in seconds
+          contentType: compressedFile.type || undefined,
           upsert: false,
         });
 

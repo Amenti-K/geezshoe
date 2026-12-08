@@ -17,7 +17,7 @@ Full-featured checkout experience:
 - ✅ Edit quantities before ordering
 - ✅ Customer information form (name, email, phone, notes)
 - ✅ Real-time form validation
-- ✅ Order submission to Supabase
+- ✅ Order submission to the server API (`POST /api/orders`)
 - ✅ Success confirmation screen
 - ✅ Auto-redirect after success
 
@@ -91,7 +91,9 @@ Customer Form
     ↓
 [Place Order] → Transform Data
     ↓
-Supabase Insert
+Server checks product status, stock, size, and price
+    ↓
+Server-side Supabase insert
     ↓
 Clear localStorage
     ↓
@@ -128,18 +130,15 @@ orderplace         boolean     -- true
 
 ## 🔒 Security Notes
 
-### ✅ Implemented:
-- Client-side validation
-- Email format validation
-- Phone format validation
-- Empty cart prevention
-- Error handling
+### Implemented:
+- Guest checkout via `POST /api/orders`; no customer sign-in is required.
+- Server-side price, stock, size, and product-availability validation.
+- The cart is cleared only after a successful API response.
+- Admin order and dashboard routes validate the bearer token and admin record.
+- Keep the service-role key server-only; never add a public INSERT policy for orders.
 
-### ⚠️ Recommended (Next Steps):
-1. **Server-side Price Verification**: Re-calculate prices to prevent tampering
-2. **Stock Validation**: Check inventory before order placement
-3. **Rate Limiting**: Prevent spam orders
-4. **Supabase RLS**: Configure Row Level Security policies
+### Local configuration:
+Create `.env.local` with your own `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` values. Do not commit the file or expose the service-role key with a `NEXT_PUBLIC_` prefix.
 
 ## 🧪 Testing Steps
 
@@ -186,10 +185,10 @@ orderplace         boolean     -- true
 console.log(localStorage.getItem('cart'));
 ```
 
-### Order not inserting?
-- Check Supabase credentials in `.env.local`
-- Verify table name is exactly `Order`
-- Check RLS policies allow public INSERT
+### Order not creating?
+- Check the server terminal and verify the Supabase credentials in `.env.local`.
+- Confirm the product is active and has enough stock; the server rejects stale or unavailable cart items.
+- Do not add a public order INSERT policy. The server API is the intended guest-write path.
 
 ### Cart counter not updating?
 - Refresh the page
@@ -198,14 +197,9 @@ console.log(localStorage.getItem('cart'));
 
 ## 🎉 You're All Set!
 
-Your order placement system is **production-ready**! 
+Run locally with `npm ci` followed by `npm run dev`. Validate with `npx tsc --noEmit`, `npm run lint`, and `npm run build`.
 
-**Next Steps:**
-1. Test the complete flow
-2. Configure Supabase RLS policies
-3. Add server-side price verification
-4. Consider adding email notifications
-5. Implement payment gateway (if needed)
+Coupon codes are currently stored on orders but have no authoritative validation or discount rules in this repository. Outside-Addis postal fees are described in the checkout UI but are not included in the server-calculated order total; configure the business rules before treating either as calculated.
 
 ---
 

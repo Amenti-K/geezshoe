@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
+import { adminFetch } from "@/lib/adminFetch";
 import Link from "next/link";
 import { showToast } from "@/components/Toast";
 
@@ -31,33 +32,35 @@ export default function OrderDetailsPage() {
     const router = useRouter();
     const [order, setOrder] = useState<order | null>(null);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState("");
     const [actionLoading, setActionLoading] = useState(false);
+    const [partialAction, setPartialAction] = useState(false);
     const [productImages, setProductImages] = useState<Record<string, string>>({});
 
-    useEffect(() => {
-        if (id) fetchOrder();
+    const fetchOrder = useCallback(async () => {
+        if (!id) return;
+        setLoading(true);
+        setLoadError("");
+        try {
+            const response = await adminFetch(`/api/admin/orders/${encodeURIComponent(String(id))}`);
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Failed to fetch order details");
+            const data = result.order as order;
+            setOrder(data);
+            if (data?.product_ids) fetchProductImages(data.product_ids);
+        } catch (error) {
+            console.error("Error fetching order:", error);
+            const message = error instanceof Error ? error.message : "Failed to fetch order details";
+            setLoadError(message);
+            showToast(message, "error");
+        } finally {
+            setLoading(false);
+        }
     }, [id]);
 
-    async function fetchOrder() {
-        setLoading(true);
-        const { data, error } = await supabase
-            .from("order")
-            .select("*")
-            .eq("id", id)
-            .single();
-
-        if (error) {
-            console.error("Error fetching order:", error);
-            showToast("Failed to fetch order details", "error");
-        } else {
-            setOrder(data);
-            // Fetch product images
-            if (data?.product_ids) {
-                fetchProductImages(data.product_ids);
-            }
-        }
-        setLoading(false);
-    }
+    useEffect(() => {
+        void fetchOrder();
+    }, [fetchOrder]);
 
     async function fetchProductImages(productIds: string[]) {
         if (!productIds || productIds.length === 0) return;
@@ -102,280 +105,59 @@ export default function OrderDetailsPage() {
         setProductImages(imageMap);
     }
 
-    /**
-     * Production-ready handler for marking order as sold.
-     * 
-     * Execution order (atomic safety):
-     * 1. Validate and decrease stock using item_number column (fail fast if insufficient)
-     * 2. Register sales
-     * 3. Update/create customer
-     * 4. Delete order record
-     * 
-     * Safety features:
-     * - Prevents double execution (actionLoading guard)
-     * - Validates stock before any updates
-     * - Uses .maybeSingle() to prevent 406 errors
-     * - Only updates item_number column (stock quantity)
-     * - Prevents negative stock with validation
-     * - Proper error handling with user feedback
-     * - Type-safe with null checks
-     * 
-     * IMPORTANT DATABASE REQUIREMENT:
-     * - item_number column MUST NOT have a UNIQUE constraint
-     * - Stock quantities should NOT be unique (multiple products can have same stock)
-     * - If constraint exists, remove it: ALTER TABLE products DROP CONSTRAINT IF EXISTS products_item_number_key;
-     */
     async function handleMarkAsSold() {
-        // Early return guards
         if (!order) {
             showToast("Order data not available", "error");
             return;
         }
-
-        // Prevent double execution
-        if (actionLoading) {
-            return;
-        }
+        if (actionLoading) return;
 
         setActionLoading(true);
-
         try {
-            // Validate order has products
-            if (!order.product_ids || order.product_ids.length === 0) {
-                throw new Error("Order has no products");
-            }
-
-            // Validate quantities array matches product_ids
-            if (order.quantities.length !== order.product_ids.length) {
-                throw new Error("Order data mismatch: quantities and product_ids arrays don't match");
-            }
-
-            // ============================================
-            // STEP 1: VALIDATE AND DECREASE STOCK FIRST
-            // (Fail fast if stock insufficient - prevents partial updates)
-            // 
-            // IMPORTANT: Uses item_number column for stock quantity.
-            // NOTE: If item_number has a UNIQUE constraint, it MUST be removed
-            // because stock quantities should NOT be unique (multiple products can have same stock).
-            // To remove: ALTER TABLE products DROP CONSTRAINT IF EXISTS products_item_number_key;
-            // ============================================
-            const stockUpdates: Array<{ productId: number; newItemNumber: number }> = [];
-
-            for (let i = 0; i < order.product_ids.length; i++) {
-                const productIdStr = order.product_ids[i];
-                const productId = Number(productIdStr);
-                const quantitySold = Number(order.quantities[i] ?? 1);
-
-                // Type safety: validate productId is a valid number
-                if (Number.isNaN(productId) || productId <= 0) {
-                    throw new Error(`Invalid product ID: ${productIdStr}`);
-                }
-
-                // Type safety: validate quantitySold is a valid positive number
-                if (Number.isNaN(quantitySold) || quantitySold <= 0) {
-                    throw new Error(`Invalid quantity for product ${productId}: ${quantitySold}`);
-                }
-
-                // Fetch current product stock using item_number column
-                const { data: product, error: fetchError } = await supabase
-                    .from("products")
-                    .select("item_number")
-                    .eq("id", productId)
-                    .single();
-
-                if (fetchError) {
-                    throw new Error(`Failed to fetch product ${productId}: ${fetchError.message}`);
-                }
-
-                // Null safety: ensure product exists
-                if (!product) {
-                    throw new Error(`Product ${productId} not found`);
-                }
-
-                // Type safety: ensure item_number is a number
-                const currentStock = typeof product.item_number === "number" ? product.item_number : 0;
-
-                // Validate stock is sufficient (prevent negative stock)
-                if (currentStock < quantitySold) {
-                    throw new Error(
-                        `Insufficient stock for product ${productId}. Available: ${currentStock}, Required: ${quantitySold}`
-                    );
-                }
-
-                // Store update info (will execute after validation passes for all products)
-                stockUpdates.push({
-                    productId,
-                    newItemNumber: currentStock - quantitySold,
-                });
-            }
-
-            // Execute all stock updates (only after all validations pass)
-            // IMPORTANT: Update BOTH item_number and is_active atomically
-            // - If newStock === 0 → is_active = false (Out of Stock)
-            // - If newStock > 0 → is_active = true (In Stock)
-            for (const update of stockUpdates) {
-                const { error: updateError } = await supabase
-                    .from("products")
-                    .update({
-                        item_number: update.newItemNumber,
-                        is_active: update.newItemNumber > 0, // Auto-sync: true if stock > 0, false if stock = 0
-                    })
-                    .eq("id", update.productId);
-
-                if (updateError) {
-                    // Check if error is due to unique constraint violation
-                    if (updateError.code === "23505" || updateError.message?.includes("unique constraint")) {
-                        throw new Error(
-                            `Database constraint error: item_number has a UNIQUE constraint. This must be removed because stock quantities should not be unique. Product ID: ${update.productId}`
-                        );
-                    }
-                    throw new Error(`Failed to update stock for product ${update.productId}: ${updateError.message}`);
-                }
-            }
-
-            // ============================================
-            // STEP 2: REGISTER SALES (after stock validated)
-            // ============================================
-            for (let i = 0; i < order.product_ids.length; i++) {
-                const productIdStr = order.product_ids[i];
-                const productId = Number(productIdStr);
-                const productName = order.product_names[i];
-                const quantity = Number(order.quantities[i] ?? 1);
-
-                // Type safety checks
-                if (Number.isNaN(productId) || productId <= 0) {
-                    throw new Error(`Invalid product ID: ${productIdStr}`);
-                }
-
-                if (!productName || typeof productName !== "string") {
-                    throw new Error(`Invalid product name for product ${productId}`);
-                }
-
-                // Fetch current quantity_sold (if exists) - uses .maybeSingle() to prevent 406
-                const { data: existingSale, error: fetchError } = await supabase
-                    .from("sales")
-                    .select("quantity_sold")
-                    .eq("product_id", productId)
-                    .maybeSingle();
-
-                if (fetchError) {
-                    throw new Error(`Failed to fetch sales for product ${productId}: ${fetchError.message}`);
-                }
-
-                // Null safety: handle case where sale doesn't exist
-                const currentQuantitySold = typeof existingSale?.quantity_sold === "number" ? existingSale.quantity_sold : 0;
-                const newQuantitySold = currentQuantitySold + quantity;
-
-                // Atomic upsert (idempotent: won't create duplicates)
-                const { error: upsertError } = await supabase
-                    .from("sales")
-                    .upsert(
-                        {
-                            product_id: productId,
-                            product_name: productName,
-                            quantity_sold: newQuantitySold,
-                        },
-                        {
-                            onConflict: "product_id", // Prevents duplicate key errors
-                        }
-                    );
-
-                if (upsertError) {
-                    throw new Error(`Failed to update sales for product ${productId}: ${upsertError.message}`);
-                }
-            }
-
-            // ============================================
-            // STEP 3: UPDATE/CREATE CUSTOMER (after stock and sales)
-            // ============================================
-            // Calculate total items in the order
-            const totalItemsPurchased = order.quantities.reduce((sum, q) => {
-                const qty = Number(q ?? 1);
-                return sum + (Number.isNaN(qty) ? 1 : qty);
-            }, 0);
-
-            // Normalize phone (null safety)
-            const phone = order.customer_Phone?.trim();
-            if (!phone || phone.length === 0) {
-                throw new Error("Customer phone number is required");
-            }
-
-            // Fetch existing customer by phone (uses .maybeSingle() to prevent 406 errors)
-            const { data: existingCustomer, error: fetchError } = await supabase
-                .from("customers")
-                .select("total_items_purchased")
-                .eq("phone", phone)
-                .maybeSingle();
-
-            if (fetchError) {
-                throw new Error(`Failed to fetch customer: ${fetchError.message}`);
-            }
-
-            // Null safety: handle case where customer doesn't exist
-            const currentTotalItems =
-                typeof existingCustomer?.total_items_purchased === "number" ? existingCustomer.total_items_purchased : 0;
-            const newTotal = currentTotalItems + totalItemsPurchased;
-
-            // Upsert customer (idempotent: won't create duplicates for same phone)
-            const { error: customerError } = await supabase
-                .from("customers")
-                .upsert(
-                    {
-                        name: order.customer_name?.trim() || "Unknown",
-                        email: order.customer_email?.trim() || null,
-                        phone: phone,
-                        total_items_purchased: newTotal,
-                    },
-                    { onConflict: "phone" } // Prevents duplicate customer rows
+            const response = await adminFetch(
+                `/api/admin/orders/${encodeURIComponent(String(order.id))}/mark-sold`,
+                { method: "POST" }
+            );
+            const result = await response.json();
+            if (result.partial === true) {
+                setPartialAction(true);
+                showToast(
+                    result.error ||
+                        "Order processing was partially completed. Please investigate before retrying.",
+                    "error"
                 );
-
-            if (customerError) {
-                throw new Error(`Failed to update customer: ${customerError.message}`);
+                return;
+            }
+            if (!response.ok) {
+                throw new Error(result.error || "Failed to process order");
             }
 
-            // ============================================
-            // STEP 4: DELETE ORDER RECORD (last step - only after all updates succeed)
-            // ============================================
-            const { error: deleteError } = await supabase.from("order").delete().eq("id", order.id);
-
-            if (deleteError) {
-                throw new Error(`Failed to delete order: ${deleteError.message}`);
-            }
-
-            // Success: all operations completed
             showToast("Order marked as sold and stock updated", "success");
             router.push("/AdminGeezS/orders");
         } catch (error) {
-            // Production-safe error handling
-            const errorMessage =
-                error instanceof Error ? error.message : typeof error === "string" ? error : "Failed to process order";
-
+            const message = error instanceof Error ? error.message : "Failed to process order";
             console.error("Error marking as sold:", error);
-            showToast(errorMessage, "error");
+            showToast(message, "error");
         } finally {
-            // Always reset loading state
             setActionLoading(false);
         }
     }
 
     async function handleCancelOrder() {
-        if (!order) return;
+        if (!order || actionLoading) return;
         setActionLoading(true);
         try {
-            const { error } = await supabase
-                .from("order")
-                .delete()
-                .eq("id", order.id);
-
-            if (error) {
-                showToast("Failed to cancel order", "error");
-            } else {
-                showToast("Order cancelled and removed", "success");
-                router.push("/AdminGeezS/orders");
-            }
-        } catch (err) {
-            console.error("Error cancelling order:", err);
-            showToast("An error occurred", "error");
+            const response = await adminFetch(
+                `/api/admin/orders/${encodeURIComponent(String(order.id))}`,
+                { method: "DELETE" }
+            );
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Failed to cancel order");
+            showToast("Order cancelled and removed", "success");
+            router.push("/AdminGeezS/orders");
+        } catch (error) {
+            console.error("Error cancelling order:", error);
+            showToast(error instanceof Error ? error.message : "An error occurred", "error");
         } finally {
             setActionLoading(false);
         }
@@ -389,7 +171,22 @@ export default function OrderDetailsPage() {
         );
     }
 
-    if (!order) return <div className="p-8 text-center text-stone-500 font-bold">Order not found</div>;
+    if (!order) {
+        return (
+            <div className="p-8 text-center font-bold text-stone-500" role={loadError ? "alert" : undefined}>
+                {loadError ? `Unable to load order: ${loadError}` : "Order not found"}
+                {loadError && (
+                    <button
+                        type="button"
+                        onClick={() => void fetchOrder()}
+                        className="ml-3 text-amber-700 underline"
+                    >
+                        Retry
+                    </button>
+                )}
+            </div>
+        );
+    }
 
     const totalAmount = order.total_prices.reduce((a, b) => a + b, 0).toFixed(2);
 
@@ -492,10 +289,10 @@ export default function OrderDetailsPage() {
                                                             <div className="w-full md:w-auto text-left md:text-right bg-stone-50 p-4 rounded-xl border border-stone-200">
                                                                 <p className="text-xs font-black text-stone-400 uppercase tracking-widest leading-none mb-2">Pricing</p>
                                                                 <p className="text-base font-bold text-stone-700 mb-1">
-                                                                    {variant.qty} × ${variant.unitPrice.toFixed(2)}
+                                                                    {variant.qty} × ብር {variant.unitPrice.toFixed(2)}
                                                                 </p>
                                                                 <p className="text-2xl md:text-3xl font-black text-amber-600">
-                                                                    ${variant.totalPrice.toFixed(2)}
+                                                                    ብር {variant.totalPrice.toFixed(2)}
                                                                 </p>
                                                             </div>
                                                         </div>
@@ -508,7 +305,7 @@ export default function OrderDetailsPage() {
                             </div>
                             <div className="flex justify-between items-center pt-6 mt-6 bg-gradient-to-r from-stone-900 to-stone-800 p-8 md:p-10 rounded-3xl shadow-2xl shadow-stone-900/20">
                                 <span className="text-lg md:text-xl font-black text-white uppercase tracking-widest">Grand Total</span>
-                                <span className="text-2xl md:text-4xl font-black text-amber-500 tracking-tighter italic">${totalAmount}</span>
+                                <span className="text-2xl md:text-4xl font-black text-amber-500 tracking-tighter italic">ብር {totalAmount}</span>
                             </div>
                         </div>
                     </div>
@@ -562,22 +359,24 @@ export default function OrderDetailsPage() {
                         <div className="space-y-3 md:space-y-4">
                             <button
                                 onClick={handleMarkAsSold}
-                                disabled={actionLoading}
+                                disabled={actionLoading || partialAction}
                                 className="w-full py-3 md:py-4 rounded-xl font-black uppercase tracking-widest text-xs md:text-sm transition-all shadow-lg bg-stone-900 text-white hover:bg-stone-800 shadow-stone-900/20 disabled:opacity-50"
                             >
-                                {actionLoading ? "Processing..." : "Mark as Sold"}
+                                {partialAction ? "Review Required" : actionLoading ? "Processing..." : "Mark as Sold"}
                             </button>
 
                             <button
                                 onClick={handleCancelOrder}
-                                disabled={actionLoading}
+                                disabled={actionLoading || partialAction}
                                 className="w-full py-3 md:py-4 rounded-xl font-bold uppercase tracking-widest text-xs md:text-sm text-red-600 hover:bg-red-50 border-2 border-red-50 transition-all disabled:opacity-50"
                             >
-                                {actionLoading ? "Processing..." : "Cancel Order"}
+                                {partialAction ? "Review Required" : actionLoading ? "Processing..." : "Cancel Order"}
                             </button>
                         </div>
                         <p className="text-[10px] text-stone-400 text-center mt-6 uppercase font-black tracking-widest leading-relaxed">
-                            These actions will remove the order record from the system.
+                            {partialAction
+                                ? "Partial changes may have occurred. Reconcile stock, sales, and customer records before taking further action."
+                                : "These actions will remove the order record from the system."}
                         </p>
                     </div>
                 </div>

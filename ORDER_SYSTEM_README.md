@@ -1,7 +1,7 @@
 # Order Placement System - GeezShoe E-commerce
 
 ## Overview
-This implementation provides a complete order placement system for your Next.js + Supabase e-commerce site **without user authentication**. The system uses localStorage to manage the shopping cart and seamlessly integrates with your Supabase `Order` table.
+Guest checkout uses localStorage for the cart and submits orders to `POST /api/orders`. The server validates current product data and writes orders with the server-only Supabase service-role client. Customers do not need an account.
 
 ## Features Implemented
 
@@ -15,7 +15,8 @@ This implementation provides a complete order placement system for your Next.js 
 ### ✅ 2. Order Placement
 - **Form Validation**: Client-side validation for customer information
 - **Data Transformation**: Converts cart items to Supabase-compatible arrays
-- **Supabase Integration**: Inserts orders into the `Order` table
+- **Server-side order creation**: Calls `POST /api/orders`; the browser never writes to the order table
+- **Server-side validation**: Rechecks product availability, stock, size, and price
 - **Auto-clear Cart**: Clears localStorage after successful order
 
 ### ✅ 3. Checkout Page (`app/clients/checkout/page.tsx`)
@@ -81,7 +82,8 @@ geez-shoe/
 | `price × qty` | `total_prices[]` | Numeric array |
 | Form input | `customer_*` | Direct mapping |
 | Static | `order_status` | "pending" |
-| Static | `orderplace` | true |
+| Delivery selection | `orderplace` | `isInAddis` |
+| Compatibility | `is_preorder` | false |
 
 ## API Functions
 
@@ -133,7 +135,7 @@ await placeOrder({
 
 ### Customer Information
 - **Name**: Required, non-empty
-- **Email**: Required, valid email format
+- **Email**: Optional; if provided, must be valid
 - **Phone**: Required, valid phone format
 - **Description**: Optional
 
@@ -141,28 +143,15 @@ await placeOrder({
 - Cart must not be empty
 - All items must have valid data
 
-## Security Considerations
+## Security and local setup
 
-### ✅ Already Implemented
-1. **Client-side validation**: Prevents invalid data submission
-2. **Error handling**: Graceful error messages
-3. **Data sanitization**: Trim whitespace from inputs
+- Do not add a public INSERT policy for the order table. Guest order creation is handled by the server API.
+- Admin order and dashboard APIs use `lib/adminAuth.ts` to validate the bearer token and the user's admin record before using the service-role client.
+- Keep `SUPABASE_SERVICE_ROLE_KEY` server-only. Never prefix it with `NEXT_PUBLIC_` or import `lib/supabaseServer.ts` into a client component.
+- Create `.env.local` with `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`. Use your own Supabase project values; do not commit this file.
+- Run `npm ci`, then `npm run dev`. Type-check with `npx tsc --noEmit`, lint with `npm run lint`, and build with `npm run build`.
 
-### ⚠️ Recommended Improvements
-1. **Price Verification**: Re-calculate prices server-side to prevent tampering
-2. **Stock Validation**: Check product availability before order placement
-3. **RLS Policies**: Ensure proper Row Level Security in Supabase:
-   ```sql
-   -- Allow public to INSERT orders
-   CREATE POLICY "Allow public insert" ON "Order"
-   FOR INSERT TO public
-   WITH CHECK (true);
-   
-   -- Only authenticated users can view/update/delete
-   CREATE POLICY "Authenticated read" ON "Order"
-   FOR SELECT TO authenticated
-   USING (true);
-   ```
+The checkout currently stores an optional coupon code on the order but this repository has no authoritative coupon validation or discount rules. It also collects outside-Addis delivery details while the postal fee is handled outside the order total. Configure those business rules before claiming either amount is calculated by checkout.
 
 ## Usage Examples
 
@@ -220,11 +209,11 @@ try {
 - Verify localStorage is enabled
 - Clear localStorage and try again: `localStorage.clear()`
 
-### Order not inserting
-- Check Supabase RLS policies
-- Verify table column names match exactly
-- Check browser console for Supabase errors
-- Ensure `.env.local` has correct credentials
+### Order not creating
+- Check the server terminal for the sanitized order API error.
+- Verify `.env.local` has the Supabase URL, anon key, and service-role key.
+- Confirm product stock and price still match the cart; the server rejects stale or unavailable items.
+- Do not resolve RLS errors by adding public order permissions. The order API is the intended write path.
 
 ### Cart count not showing
 - Verify `getCartItemCount()` is imported

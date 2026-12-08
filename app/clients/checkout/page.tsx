@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import ShopNavbar from "@/components/ShopNavbar";
 import {
@@ -27,6 +27,7 @@ export default function CheckoutPage() {
     });
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [orderSuccess, setOrderSuccess] = useState(false);
+    const submissionInProgress = useRef(false);
 
     useEffect(() => {
         // Load cart on mount
@@ -53,7 +54,10 @@ export default function CheckoutPage() {
 
         if (!formData.phone.trim()) {
             newErrors.phone = "Phone number is required";
-        } else if (!/^\+?[\d\s-()]+$/.test(formData.phone)) {
+        } else if (
+            !/^\+?[\d\s\-()]{5,}$/.test(formData.phone.trim()) ||
+            formData.phone.replace(/\D/g, "").length < 7
+        ) {
             newErrors.phone = "Invalid phone number format";
         }
 
@@ -67,6 +71,7 @@ export default function CheckoutPage() {
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+        if (submissionInProgress.current) return;
 
         if (!validateForm()) {
             return;
@@ -77,12 +82,35 @@ export default function CheckoutPage() {
             return;
         }
 
+        submissionInProgress.current = true;
         setLoading(true);
         setErrors({});
 
         try {
+            // Snapshot before placeOrder() clears the cart
+            const purchasedItems = cart.map((item) => ({ id: String(item.id), quantity: item.qty }));
+            const purchaseValue = cart.reduce((sum, item) => sum + item.price * item.qty, 0);
+
             await placeOrder(formData);
             setOrderSuccess(true);
+
+            try {
+                const fbq = (window as unknown as {
+                    fbq?: (a: string, b: string, c: Record<string, unknown>) => void;
+                }).fbq;
+                if (typeof fbq === "function") {
+                    fbq("track", "Purchase", {
+                        value: Math.round(purchaseValue * 100) / 100,
+                        currency: "ETB",
+                        content_type: "product",
+                        content_ids: purchasedItems.map((i) => i.id),
+                        contents: purchasedItems,
+                        num_items: purchasedItems.reduce((n, i) => n + i.quantity, 0),
+                    });
+                }
+            } catch {
+                // Tracking must never affect the order
+            }
 
             // Redirect to success page or home after 3 seconds
             setTimeout(() => {
@@ -90,6 +118,9 @@ export default function CheckoutPage() {
             }, 3000);
         } catch (error) {
             console.error("Order placement error:", error);
+            // The cart may have been updated with corrected prices; show the fresh values
+            setCart(getCart());
+            submissionInProgress.current = false;
             setErrors({
                 general: error instanceof Error ? error.message : "Failed to place order. Please try again.",
             });
@@ -113,7 +144,11 @@ export default function CheckoutPage() {
                     </div>
                     <h2 className="text-4xl font-black text-stone-900 mb-4">Order Placed Successfully!</h2>
                     <p className="text-stone-600 text-lg mb-2">Thank you for your order, {formData.name}!</p>
-                    <p className="text-stone-500">We'll contact you at {formData.email} shortly.</p>
+                    <p className="text-stone-500">
+                        {formData.email.trim()
+                            ? `We'll contact you at ${formData.email.trim()} shortly.`
+                            : "We'll contact you by phone shortly."}
+                    </p>
                     <p className="text-sm text-stone-400 mt-6">Redirecting to shop...</p>
                 </div>
             </div>
@@ -166,13 +201,6 @@ export default function CheckoutPage() {
                                                 </div>
                                             )}
                                             <div className="flex-1 min-w-0">
-                                                {item.is_preorder && (
-                                                    <div className="flex items-center gap-2 mb-1 sm:mb-2">
-                                                        <span className="bg-amber-100 text-amber-700 text-[9px] sm:text-[10px] font-black px-2 py-0.5 sm:py-1 rounded-full uppercase tracking-wider border border-amber-200">
-                                                            Pre-Order
-                                                        </span>
-                                                    </div>
-                                                )}
                                                 <h3 className="font-bold text-stone-900 text-base sm:text-lg mb-2 uppercase tracking-tight leading-tight break-words">{item.name}</h3>
                                                 {item.size && (
                                                     <p className="text-xs sm:text-sm text-stone-500 mb-1 sm:mb-2 font-medium">Size: EU {item.size}</p>
@@ -219,7 +247,7 @@ export default function CheckoutPage() {
                                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
                                                 </svg>
                                             </button>
-                                            <p className="text-stone-900 font-black text-[10px] uppercase tracking-widest hidden sm:block order-3">{item.is_preorder ? 'Pre-Order Total' : 'Item Total'}</p>
+                                            <p className="text-stone-900 font-black text-[10px] uppercase tracking-widest hidden sm:block order-3">Item Total</p>
                                         </div>
                                     </div>
                                 ))}
@@ -392,7 +420,7 @@ export default function CheckoutPage() {
                                             </span>
                                             {!formData.isInAddis && (
                                                 <p className="mt-2 text-sm md:text-base text-red-600 font-bold">
-                                                    Outside of Addis contains postal delivery fee.
+                                                    Postal delivery fee applies outside Addis Ababa and is not included in the product total.
                                                 </p>
                                             )}
                                         </div>
@@ -450,7 +478,7 @@ export default function CheckoutPage() {
                                                 placeholder="Enter coupon code"
                                             />
                                             {formData.coupon_code && (
-                                                <p className="text-xs text-amber-600 font-bold mt-2">Code will be validated when processing your order</p>
+                                                <p className="text-xs text-amber-600 font-bold mt-2">Your coupon code will be reviewed when processing your order</p>
                                             )}
                                         </div>
                                     )}

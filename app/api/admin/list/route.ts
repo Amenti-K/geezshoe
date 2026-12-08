@@ -1,31 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSupabaseAdmin } from "@/lib/supabaseServer";
+import { requireAdmin } from "@/lib/adminAuth";
 
 export async function GET(req: NextRequest) {
   try {
-    const requesterId = req.nextUrl.searchParams.get("requesterId");
-
-    if (!requesterId || typeof requesterId !== "string" || !requesterId.trim()) {
-      return NextResponse.json(
-        { error: "Missing required query param: requesterId" },
-        { status: 400 }
-      );
-    }
-
-    const supabase = createSupabaseAdmin();
-
-    const { data: requester, error: reqError } = await supabase
-      .from("Admin")
-      .select("role")
-      .eq("id", requesterId.trim())
-      .single();
-
-    if (reqError || !requester || requester.role !== "main") {
-      return NextResponse.json(
-        { error: "Only main admins can list admins" },
-        { status: 403 }
-      );
-    }
+    const auth = await requireAdmin(req, { mainOnly: true });
+    if (!auth.ok) return auth.response;
+    const supabase = auth.supabase;
 
     const { data, error } = await supabase
       .from("Admin")

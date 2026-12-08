@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
-import { createSupabaseAdmin } from "@/lib/supabaseServer";
-
+import { requireAdmin } from "@/lib/adminAuth";
 export async function POST(req: Request) {
   try {
-    let body: { name?: string; email?: string; password?: string; requesterId?: string };
+    const auth = await requireAdmin(req, { mainOnly: true });
+    if (!auth.ok) return auth.response;
+    const supabase = auth.supabase;
+
+    let body: { name?: string; email?: string; password?: string };
     try {
       body = await req.json();
     } catch {
@@ -12,28 +15,34 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    const { name, email, password, requesterId } = body;
+    const { name, email, password } = body;
 
-    const trimmedRequesterId = typeof requesterId === "string" ? requesterId.trim() : "";
-    if (!name?.trim() || !email?.trim() || !password || !trimmedRequesterId) {
+    if (
+      typeof name !== "string" ||
+      typeof email !== "string" ||
+      typeof password !== "string" ||
+      !name.trim() ||
+      !email.trim() ||
+      !password
+    ) {
       return NextResponse.json(
-        { error: "Missing required fields: name, email, password, requesterId" },
+        { error: "Missing required fields: name, email, password" },
         { status: 400 }
       );
     }
 
-    const supabase = createSupabaseAdmin();
+    if (name.trim().length > 100 || email.trim().length > 254) {
+      return NextResponse.json({ error: "Name or email is too long" }, { status: 400 });
+    }
 
-    const { data: requester, error: reqError } = await supabase
-      .from("Admin")
-      .select("role")
-      .eq("id", trimmedRequesterId)
-      .single();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return NextResponse.json({ error: "Invalid email format" }, { status: 400 });
+    }
 
-    if (reqError || !requester || requester.role !== "main") {
+    if (password.length < 6) {
       return NextResponse.json(
-        { error: "Only main admins can create admins" },
-        { status: 403 }
+        { error: "Password must be at least 6 characters" },
+        { status: 400 }
       );
     }
 

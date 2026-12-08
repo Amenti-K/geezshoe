@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { supabase } from '@/lib/supabaseClient';
+import { adminFetch } from '@/lib/adminFetch';
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
@@ -14,51 +15,37 @@ const AdminDashboard = () => {
         totalProducts: 0,
         outOfStockItems: 0
     });
+    const [statsError, setStatsError] = useState("");
     const [userName, setUserName] = useState('Admin');
 
-    useEffect(() => {
-        checkUserAndFetchStats();
-    }, []);
-
-    const checkUserAndFetchStats = async () => {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (!user) {
-            router.push("/AdminGeezS/Login");
-            return;
-        }
-
-        // Set name from metadata or email
-        const name = user.user_metadata?.full_name || user.email?.split('@')[0] || 'Admin';
-        setUserName(name);
-
+    const checkUserAndFetchStats = useCallback(async () => {
         try {
-            // Fetch Orders count
-            const { data: orders, error: ordersError } = await supabase
-                .from('order')
-                .select('id');
+            const { data: { user }, error: userError } = await supabase.auth.getUser();
+            if (userError) throw userError;
+            if (!user) {
+                router.push("/AdminGeezS/Login");
+                return;
+            }
 
-            // Fetch Products for count and out of stock check
-            const { data: products, error: productsError } = await supabase
-                .from('products')
-                .select('item_number');
+            // Set name from metadata or email
+            const name = user.user_metadata?.full_name || user.email?.split('@')[0] || 'Admin';
+            setUserName(name);
 
-            if (ordersError || productsError) throw new Error("Failed to fetch dashboard data");
-
-            const outOfStock = products?.filter(p => p.item_number === 0).length || 0;
-
-            setStats({
-                totalOrders: orders?.length || 0,
-                pendingOrders: orders?.length || 0, // Since we delete processed orders, remaining are pending
-                totalProducts: products?.length || 0,
-                outOfStockItems: outOfStock
-            });
-
+            const response = await adminFetch("/api/admin/dashboard");
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Failed to fetch dashboard data");
+            setStats(result.stats);
         } catch (error) {
             console.error("Dashboard stats error:", error);
+            setStatsError(error instanceof Error ? error.message : "Failed to fetch dashboard data");
         } finally {
             setLoading(false);
         }
-    };
+    }, [router]);
+
+    useEffect(() => {
+        void checkUserAndFetchStats();
+    }, [checkUserAndFetchStats]);
 
     if (loading) {
         return (
@@ -86,6 +73,12 @@ const AdminDashboard = () => {
                     Here is what&apos;s happening with GEEZ SHOE today.
                 </p>
             </header>
+
+            {statsError && (
+                <div role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">
+                    Dashboard statistics could not be loaded: {statsError}
+                </div>
+            )}
 
             {/* Quick Stats Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-6 mb-8 md:mb-12">
@@ -119,7 +112,7 @@ const AdminDashboard = () => {
                             <div className="flex flex-col items-end">
                                 <span className="text-[10px] uppercase font-black tracking-widest text-white/40 mb-1">Queue Status</span>
                                 <span className="px-3 py-1 bg-amber-500 text-stone-900 rounded-full text-[10px] md:text-xs font-black uppercase">
-                                    {stats.totalOrders} Pending
+                                    {stats.pendingOrders} Pending
                                 </span>
                             </div>
                         </div>

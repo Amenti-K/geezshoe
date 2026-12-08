@@ -54,6 +54,7 @@ export default function ShopNavbar() {
                             src="/LogoBrown.PNG"
                             alt="Geez Shoe"
                             fill
+                            loading="eager"
                             sizes="(max-width: 640px) 80px, (max-width: 768px) 120px, 150px"
                             className="object-contain"
                             priority

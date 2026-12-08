@@ -1,15 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { adminFetch } from "@/lib/adminFetch";
 
 export interface CreateAdminFormProps {
-  requesterId: string;
   onSuccess: () => void;
   onCancel: () => void;
 }
 
 export default function CreateAdminForm({
-  requesterId,
   onSuccess,
   onCancel,
 }: CreateAdminFormProps) {
@@ -25,14 +24,13 @@ export default function CreateAdminForm({
     setLoading(true);
 
     try {
-      const res = await fetch("/api/admin/create", {
+           const res = await adminFetch("/api/admin/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: name.trim(),
           email: email.trim(),
           password,
-          requesterId,
         }),
       });
 

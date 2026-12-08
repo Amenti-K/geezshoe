@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
-import { createSupabaseAdmin } from "@/lib/supabaseServer";
+import { requireAdmin } from "@/lib/adminAuth";
 
 export async function PUT(req: Request) {
   try {
-    let body: { id?: string; newPassword?: string; requesterId?: string };
+    const auth = await requireAdmin(req, { mainOnly: true });
+    if (!auth.ok) return auth.response;
+    const supabase = auth.supabase;
+
+    let body: { id?: string; newPassword?: string };
     try {
       body = await req.json();
     } catch {
@@ -12,11 +16,11 @@ export async function PUT(req: Request) {
         { status: 400 }
       );
     }
-    const { id, newPassword, requesterId } = body;
+    const { id, newPassword } = body;
 
-    if (!id || !newPassword || !requesterId) {
+    if (!id || typeof id !== "string" || !newPassword) {
       return NextResponse.json(
-        { error: "Missing required fields: id, newPassword, requesterId" },
+        { error: "Missing required fields: id, newPassword" },
         { status: 400 }
       );
     }
@@ -28,16 +32,18 @@ export async function PUT(req: Request) {
       );
     }
 
-    const supabase = createSupabaseAdmin();
-
-    const { data: requester, error: reqError } = await supabase
+    // Only normal admins can be reset through this endpoint
+    const { data: target, error: targetError } = await supabase
       .from("Admin")
-      .select("role")
-      .eq("id", requesterId)
-      .single();
+      .select("id, role")
+      .eq("id", id)
+      .maybeSingle();
 
-    if (reqError || !requester || requester.role !== "main") {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
+    if (targetError || !target || target.role !== "normal") {
+      return NextResponse.json(
+        { error: "Admin not found or cannot be modified" },
+        { status: 404 }
+      );
     }
 
     const { error } = await supabase.auth.admin.updateUserById(id, {

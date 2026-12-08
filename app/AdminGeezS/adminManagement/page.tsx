@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import CreateAdminForm from "./createpage";
 import EditAdminForm, { type AdminRecord } from "./editpage";
+import { adminFetch } from "@/lib/adminFetch";
 
 export default function AdminManagementPage() {
   const router = useRouter();
@@ -21,7 +22,7 @@ export default function AdminManagementPage() {
   const fetchAdmins = useCallback(async () => {
     if (!userId) return;
     try {
-      const res = await fetch(`/api/admin/list?requesterId=${encodeURIComponent(userId)}`);
+           const res = await adminFetch("/api/admin/list");
       const data = await res.json();
 
       if (res.status === 403) {
@@ -98,8 +99,8 @@ export default function AdminManagementPage() {
     if (!userId) return;
     setDeleteLoading(true);
     try {
-      const res = await fetch(
-        `/api/admin/delete?id=${encodeURIComponent(id)}&requesterId=${encodeURIComponent(userId)}`,
+           const res = await adminFetch(
+        `/api/admin/delete?id=${encodeURIComponent(id)}`,
         { method: "DELETE" }
       );
       const data = await res.json();
@@ -228,7 +229,6 @@ export default function AdminManagementPage() {
                   <div className="px-5 pb-5 border-t border-stone-100 pt-5">
                     <EditAdminForm
                       admin={admin}
-                      requesterId={userId}
                       onSuccess={handleEditSuccess}
                       onCancel={() => setEditingAdmin(null)}
                     />
@@ -243,7 +243,6 @@ export default function AdminManagementPage() {
           {showCreateForm && userId ? (
             <div className="mb-4">
               <CreateAdminForm
-                requesterId={userId}
                 onSuccess={handleCreateSuccess}
                 onCancel={() => setShowCreateForm(false)}
               />
